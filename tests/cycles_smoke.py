@@ -6,8 +6,8 @@ bpy.ops.object.delete(use_global=False)
 scene=bpy.context.scene
 scene.render.engine='CYCLES'
 scene.cycles.device='CPU'
-scene.cycles.samples=16
-scene.cycles.use_denoising=True
+scene.cycles.samples=32
+scene.cycles.use_denoising=False  # Distribution build lacks OpenImageDenoiser
 scene.render.resolution_x=384
 scene.render.resolution_y=384
 scene.render.resolution_percentage=100
@@ -67,6 +67,6 @@ os.makedirs('qualification-output',exist_ok=True)
 scene.render.image_settings.file_format='PNG'
 scene.render.filepath=os.path.abspath('qualification-output/cycles-smoke.png')
 start=time.monotonic();bpy.ops.render.render(write_still=True)
-result={'blender':bpy.app.version_string,'engine':scene.render.engine,'device':scene.cycles.device,'seconds':round(time.monotonic()-start,3),'resolution':[384,384],'samples':16,'medical_validation':'not performed; engine compatibility only'}
+result={'blender':bpy.app.version_string,'engine':scene.render.engine,'device':scene.cycles.device,'seconds':round(time.monotonic()-start,3),'resolution':[384,384],'samples':32,'medical_validation':'not performed; engine compatibility only'}
 with open('qualification-output/benchmark.json','w') as f:json.dump(result,f,indent=2)
 print(json.dumps(result))
