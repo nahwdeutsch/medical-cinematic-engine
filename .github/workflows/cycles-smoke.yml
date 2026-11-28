@@ -1,0 +1,39 @@
+name: Cycles compatibility
+on:
+  pull_request:
+    paths:
+      - 'tests/cycles_smoke.py'
+      - '.github/workflows/cycles-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cycles-qualification-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install distribution Blender
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends blender
+          blender --version
+          nproc
+          free -h
+      - name: Render diagnostic frame
+        run: blender -b --factory-startup --python-exit-code 1 --python tests/cycles_smoke.py
+      - name: Verify artifact
+        run: |
+          test -s qualification-output/cycles-smoke.png
+          test -s qualification-output/benchmark.json
+          python -m json.tool qualification-output/benchmark.json
+          sha256sum qualification-output/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cycles-qualification
+          path: qualification-output/
+          if-no-files-found: error
+          retention-days: 3
