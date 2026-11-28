@@ -18,7 +18,7 @@ jobs:
       - name: Install qualified distribution Blender
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends blender
+          sudo apt-get install -y --no-install-recommends blender python3-numpy
           blender --version
       - name: Bounded geometry and material render test
         run: blender -b --factory-startup --python-exit-code 1 --python development/v6/qualification.py
