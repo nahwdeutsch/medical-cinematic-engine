@@ -1,0 +1,33 @@
+name: V6 coronary lookdev qualification
+on:
+  pull_request:
+    paths:
+      - 'development/v6/**'
+      - '.github/workflows/v6-coronary-lookdev.yml'
+permissions:
+  contents: read
+concurrency:
+  group: v6-coronary-lookdev-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lookdev:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install qualified distribution Blender
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends blender python3-numpy
+          blender --version
+      - name: Bounded geometry and material render test
+        run: blender -b --factory-startup --python-exit-code 1 --python development/v6/qualification.py
+      - name: Verify output and expose tiny diagnostic in logs (no Actions artifact storage)
+        run: |
+          test -s v6-output/comparison.png
+          sha256sum v6-output/comparison.png
+          cat v6-output/benchmark.json
+          test "$(stat -c%s v6-output/comparison.png)" -lt 1000000
+          echo V6_PNG_BEGIN
+          base64 -w 120 v6-output/comparison.png
+          echo V6_PNG_END
