@@ -40,12 +40,12 @@ def activated_platelet(seed):
     g=np.random.default_rng(seed);dirs=g.normal(size=(6,3));dirs/=np.linalg.norm(dirs,axis=1)[:,None]
     v,f=radial_closed(1.05,lambda r:.72*np.sqrt(max(0,1-r*r)),16,48)
     u=v/np.linalg.norm(v,axis=1)[:,None]
-    v+=u*((np.maximum(0,u@dirs.T)**24)@g.uniform(.7,1.35,len(dirs)))[:,None]
+    v+=u*((np.maximum(0,u@dirs.T)**24)@g.uniform(.45,.95,len(dirs)))[:,None]
     return v,f
 def surface(x,y):
     return 10*np.exp(-((x+12)/45)**2-(y/32)**2)+1.2*np.sin(x/11)*np.cos(y/15)-y*y/3000
 def boundary(a):
-    r=1+.09*np.sin(5*a+.4)+.065*np.cos(9*a-.3)
+    r=1+.13*np.sin(5*a+.4)+.085*np.cos(9*a-.3)+.038*np.sin(17*a+.7)
     return 24*r*np.cos(a),13*r*np.sin(a)
 def cap_mesh(n=128,rings=30,depth=18):
     a=np.arange(n)*2*pi/n;bx,by=boundary(a)
@@ -54,7 +54,7 @@ def cap_mesh(n=128,rings=30,depth=18):
     for layer in (0,-depth):
         for t in np.linspace(0,1,rings+1):
             x=(1-t)*bx+t*ox;y=(1-t)*by+t*oy
-            v.extend(zip(x,y,surface(x,y)+layer))
+            v.extend(zip(x,y,surface(x,y)+layer+np.exp(-t*14)*(1.4*np.sin(13*a+.4)+.7*np.sin(27*a))))
     stride=(rings+1)*n
     for k in range(rings):
         for j in range(n):
@@ -86,9 +86,9 @@ def closed_check(mesh):
     assert np.einsum('ij,ij->i',q[:,0],np.cross(q[:,1],q[:,2])).sum()/6>0
 for m in [cap_mesh(),erythrocyte(),activated_platelet(1)]:closed_check(m)
 bpy.ops.wm.read_factory_settings(use_empty=True)
-s=bpy.context.scene;s.render.engine='CYCLES';s.cycles.device='CPU';s.cycles.samples=36;s.cycles.use_denoising=False
+s=bpy.context.scene;s.render.engine='CYCLES';s.cycles.device='CPU';s.cycles.samples=64;s.cycles.use_denoising=False
 s.cycles.max_bounces=5;s.render.threads_mode='FIXED';s.render.threads=2
-s.render.resolution_x=320;s.render.resolution_y=224;s.render.resolution_percentage=100
+s.render.resolution_x=512;s.render.resolution_y=352;s.render.resolution_percentage=100
 s.render.image_settings.file_format='PNG';s.world=bpy.data.worlds.new('Muted tissue environment');s.world.use_nodes=True
 s.world.node_tree.nodes['Background'].inputs[0].default_value=(.24,.14,.12,1)
 s.world.node_tree.nodes['Background'].inputs[1].default_value=.28
@@ -109,9 +109,9 @@ def material(name,col,rough,sss,noise,bump,spread=.32):
     b=n.new('ShaderNodeBump');b.inputs['Strength'].default_value=bump;b.inputs['Distance'].default_value=.026
     l.new(t.outputs['Fac'],b.inputs['Height']);l.new(b.outputs[0],bs.inputs['Normal'])
     return m,bs,b
-cap=material('Collagen-rich fibrous cap',(.32,.115,.085),.60,.07,12,.24)
-core=material('Heterogeneous exposed necrotic core',(.38,.235,.085),.72,.03,18,.38)
-endo=material('Intact endothelial surface',(.27,.105,.083),.56,.07,28,.12)
+cap=material('Collagen-rich torn fibrous cap',(.32,.115,.085),.69,.07,16,.33)
+core=material('Heterogeneous exposed necrotic core',(.38,.235,.085),.77,.03,21,.48)
+endo=material('Intact luminal endothelium',(.29,.103,.08),.65,.07,30,.12)
 blood=material('Erythrocyte',(.37,.022,.015),.39,.12,35,.07)
 plate=material('Activated platelet',(.38,.29,.19),.53,.08,32,.15)
 fib=material('Fibrin mesh - optically enlarged',(.46,.29,.17),.61,.03,20,.10)
@@ -123,24 +123,30 @@ def meshdata(name,mesh,mat):
     return m
 def obj(name,data,pos=(0,0,0),rot=(0,0,0),scl=(1,1,1)):
     o=bpy.data.objects.new(name,data);s.collection.objects.link(o);o.location=tuple(np.array(pos)*scale);o.rotation_euler=rot;o.scale=scl;return o
-obj('Ruptured cap with integrated aperture',meshdata('cap',cap_mesh(),cap))
+capdata=meshdata('cap',cap_mesh(),cap)
+capdata.materials.append(endo[0])
+# Only intact top faces carry the endothelial microtexture; rupture sidewalls remain fibrous.
+for k,q in enumerate(capdata.polygons):
+    if k<30*128*4 and k%4<2:q.material_index=1
+obj('Ruptured cap with integrated aperture',capdata)
+# Continuous anisotropic cell-boundary texture instead of overlapping discoid meshes.
+n=endo[0].node_tree.nodes;l=endo[0].node_tree.links;bs=endo[1]
+coord=n.new('ShaderNodeTexCoord');mul=n.new('ShaderNodeVectorMath');mul.operation='MULTIPLY';mul.inputs[1].default_value=(.48,1.25,1)
+l.new(coord.outputs['Object'],mul.inputs[0]);vor=n.new('ShaderNodeTexVoronoi');vor.feature='DISTANCE_TO_EDGE';vor.inputs['Scale'].default_value=1.0;l.new(mul.outputs[0],vor.inputs['Vector'])
+ramp=n.new('ShaderNodeValToRGB');ramp.color_ramp.elements[0].position=.0;ramp.color_ramp.elements[1].position=.10
+ramp.color_ramp.elements[0].color=(.19,.06,.044,1);ramp.color_ramp.elements[1].color=(.30,.112,.085,1)
+l.new(vor.outputs['Distance'],ramp.inputs[0]);l.new(ramp.outputs[0],bs.inputs['Base Color'])
+seam=n.new('ShaderNodeBump');seam.inputs['Strength'].default_value=.15;seam.inputs['Distance'].default_value=.008;l.new(vor.outputs['Distance'],seam.inputs['Height']);l.new(endo[2].outputs[0],seam.inputs['Normal']);l.new(seam.outputs[0],bs.inputs['Normal'])
 obj('Necrotic core',meshdata('core',core_mesh(),core))
-# Delicate, flattened spindle-like cell surfaces on intact plaque shoulders, not in breach.
-ed=meshdata('Endothelial seed',radial_closed(1,lambda r:.12*np.sqrt(max(0.,1-r*r)),8,24),endo)
-for i in range(-9,10):
-    for j in range(-8,9):
-        x=i*7.8+(j%2)*3.9+rng.uniform(-.35,.35);y=j*5.7+rng.uniform(-.3,.3)
-        if (x/31)**2+(y/19)**2<1:continue
-        obj('Endothelial cell',ed,(x,y,float(surface(x,y)+.12)),(0,0,rng.uniform(-.2,.2)),(3.55,2.38,1))
 # Platelet aggregate extends from exposed core to lumen; not a separate rock.
 pd=[meshdata('Activated platelet '+str(i),activated_platelet(i+1),plate) for i in range(5)]
 points=[]
-for k in range(10):
+for k in range(12):
     for i in range(-5,6):
         for j in range(-3,4):
-            x=i*3.1+(k%2)*1.5+rng.uniform(-.28,.28);y=j*3.1+rng.uniform(-.28,.28)
-            if (x/19)**2+(y/10)**2+(k/10)**2>.91:continue
-            z=float(surface(x,y)-20+k*3.0);points.append((x,y,z))
+            x=i*3.1+(k%2)*1.5+rng.uniform(-.45,.45)-3;y=j*3.1+rng.uniform(-.45,.45)
+            if ((x+3)/17)**2+(y/9)**2+(k/12)**2>.91:continue
+            z=float(surface(x,y)-22+k*3.0);points.append((x,y,z))
             obj('Activated platelet',pd[(i+j+k)%5],(x,y,z),tuple(rng.uniform(-pi,pi,3)))
 points=np.asarray(points)
 edges=set()
@@ -156,13 +162,17 @@ for i,j in sorted(edges):
     for v,co in zip(sp.points,(p,mid,q)):v.co=(*tuple(co*scale),1)
 cur.materials.append(fib[0]);obj('Connected fibrin strands',cur)
 rd=meshdata('V6 erythrocyte',erythrocyte(),blood)
-for x in range(-65,66,13):
-    for y in range(-42,43,14):
-        if (x/30)**2+(y/19)**2<1:continue
-        obj('Sparse lumen erythrocyte',rd,(x+rng.uniform(-1,1),y+rng.uniform(-1,1),float(surface(x,y)+rng.uniform(6,23))),tuple(rng.uniform(-1.0,1.0,3)))
+rbc=[]
+for _ in range(1200):
+    x,y=rng.uniform(-72,72),rng.uniform(-48,48)
+    if (x/30)**2+(y/19)**2<1:continue
+    z=float(surface(x,y)+rng.uniform(6,24));q=np.array((x,y,z))
+    if any(np.linalg.norm(q-p)<9 for p in rbc):continue
+    rbc.append(q);obj('Sparse lumen erythrocyte',rd,q,tuple(rng.uniform(-1.0,1.0,3)))
+    if len(rbc)==62:break
 # Camera held fixed throughout comparisons.
 def aim(o,target):o.rotation_euler=(Vector(target)-o.location).to_track_quat('-Z','Y').to_euler()
-cam=bpy.data.objects.new('Macro camera',bpy.data.cameras.new('Macro camera'));s.collection.objects.link(cam);cam.location=(3,-10.0,11.8);aim(cam,(0,0,.4));cam.data.lens=54;s.camera=cam
+cam=bpy.data.objects.new('Macro camera',bpy.data.cameras.new('Macro camera'));s.collection.objects.link(cam);cam.location=(1.2,-5.4,8.5);aim(cam,(0,0,.4));cam.data.lens=51;s.camera=cam
 lights=[]
 for name,loc,power,color,size in [('Key',(-5,-4,9),900,(1,.82,.72),7),('Fill',(6,-1,5),380,(.76,.86,1),8),('Rim',(1,6,6),750,(1,.64,.49),5)]:
     d=bpy.data.lights.new(name,'AREA');d.energy=power;d.color=color;d.shape='DISK';d.size=size
@@ -170,16 +180,15 @@ for name,loc,power,color,size in [('Key',(-5,-4,9),900,(1,.82,.72),7),('Fill',(6
 out=Path('v6-output');out.mkdir(exist_ok=True);times={}
 def render(name):
     s.render.filepath=str((out/(name+'.png')).resolve());t=time.monotonic();bpy.ops.render.render(write_still=True);times[name]=round(time.monotonic()-t,3)
-s.view_layers[0].material_override=clay;render('clay');s.view_layers[0].material_override=None
-render('A_soft')
-# B: matched geometry/camera, less plastic sheen and more restrained neutral rim.
-for m,bs,b in [cap,core,endo,blood,plate,fib]:bs.inputs['Roughness'].default_value=min(.95,bs.inputs['Roughness'].default_value+.12);b.inputs['Strength'].default_value*=.78
-lights[0].energy=1050;lights[0].size=9;lights[1].energy=560;lights[2].energy=320;lights[2].color=(1,.82,.72)
-render('B_matte')
-# Combine via Blender's decoded image pixels; no PIL dependency.
-imgs=[load_image(str((out/(k+'.png')).resolve())) for k in ('clay','A_soft','B_matte')]
-w,h=320,224;pix=np.concatenate([np.array(i.pixels[:],dtype=np.float32).reshape(h,w,4) for i in imgs],axis=1)
-contact=bpy.data.images.new('Three fixed camera diagnostic views',width=w*3,height=h,alpha=True)
-contact.pixels.foreach_set(pix.ravel());contact.filepath_raw=str((out/'comparison.png').resolve());contact.file_format='PNG';contact.save()
-meta={'blender':bpy.app.version_string,'engine':s.render.engine,'device':s.cycles.device,'samples':s.cycles.samples,'native_each':[w,h],'seconds':times,'platelets':len(points),'fibrin_edges':len(edges),'medical_validation':'not performed; sparse representative micro-patch, qualitative activated platelet morphology, enlarged fibrin','denoise':False}
-(out/'benchmark.json').write_text(json.dumps(meta,indent=2));print(json.dumps(meta))
+# Final one-frame repair after real clay and two matched-camera material tests.
+# Preserve tissue readability; no DOF blur hiding geometry.
+lights[0].energy=950;lights[0].size=8;lights[1].energy=420;lights[2].energy=360;lights[2].color=(1,.80,.69)
+render('comparison')
+# Add a compact JPEG transport preview to the log, independent of the full PNG.
+import base64
+im=bpy.data.images.load(str((out/'comparison.png').resolve()),check_existing=False)
+im.scale(256,176);s.render.image_settings.file_format='JPEG';s.render.image_settings.quality=40
+im.save_render(str((out/'preview.jpg').resolve()),scene=s)
+preview=base64.b64encode((out/'preview.jpg').read_bytes()).decode('ascii')
+meta={'blender':bpy.app.version_string,'engine':s.render.engine,'device':s.cycles.device,'samples':s.cycles.samples,'native_each':[512,352],'seconds':times,'platelets':len(points),'fibrin_edges':len(edges),'rbc':len(rbc),'medical_validation':'not performed; sparse representative micro-patch, qualitative activated platelet morphology, enlarged fibrin','denoise':False,'preview_jpeg_base64':preview}
+(out/'benchmark.json').write_text(json.dumps(meta,indent=2));print(json.dumps({k:v for k,v in meta.items() if k!='preview_jpeg_base64'}))
